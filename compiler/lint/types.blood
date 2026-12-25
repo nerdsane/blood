@@ -355,10 +355,12 @@ pub fn LintFinding.to_diagnostic(f: LintFinding, move span: Option<ws.FileSpan>)
 /// `cache_keys` (a compiler-repo opt-in scoped to non-test `compiler/` and `pkg/core/` with four
 /// owner files (`pkg/core/{identity,cache}.blood`, `compiler/ir/hash.blood`,
 /// `compiler/store_v2/wal.blood`) chosen from the canonical owners in `docs/invariants.md`, not a
-/// general user-app preset), and `blood_repo` (a Blood-repo opt-in for `ambient_libc`,
+/// general user-app preset), `blood_repo` (a Blood-repo opt-in for `ambient_libc`,
 /// `feature_other`, `wildcard_enum_match`, `multi_letter_generic`, `retired_codename_prefix`,
 /// `retired_codename_string`, `multi_namespace_file`, `mixed_namespace_dir`, and `unwired_export`
-/// folder skips on `pkg/`, `docs/`, and `std/`, not a general user-app preset).
+/// folder skips on `pkg/`, `docs/`, and `std/`, not a general user-app preset), `exclude` (checkout paths
+/// a sweep of the directory above them skips), and `packages` (the rules of each package that adds
+/// its own).
 pub struct LintConfig {
     pub allowed: Set<RuleId> = Set.new<RuleId>()
     /// Intentionally non-`Copy` declarations (`blood-lint.json` `affine` / manifest `non_copy`).
@@ -375,6 +377,8 @@ pub struct LintConfig {
     /// Project-level severity overrides from a root manifest's `lint.overrides` list, packed in
     /// slice order by `lint_cache_config` (validated on load; applied once pack execution lands).
     pub overrides: Vec<LintConfig.Override> = []
+    pub exclude: Vec<str> = []
+    pub packages: Vec<LintPackageConfig> = []
 }
 
 /// Parsed target of one `LintConfig.Override`: a bare built-in rule, one pack rule (`<pack>/<id>`),
@@ -403,7 +407,23 @@ pub struct LintConfig.Override {
     /// Optional validated repo-relative path-glob filter; empty applies workspace-wide.
     pub include: Vec<str> = []
 }
+
+/// The rules for every file under the package directory `dir`, the workspace root's included.
+pub struct LintPackageConfig { pub dir: str, pub rules: LintConfig }
 pub fn LintConfig.empty() -> LintConfig { LintConfig {} }
+
+/// The rules `path` is linted under: the innermost configured package's that holds it, else `cfg`.
+pub fn LintConfig.for_path(cfg: LintConfig, path: str) -> view LintConfig from { cfg } {
+    let best: Option<u64> = .None
+    for i in 0..cfg.packages.len() {
+        let dir = cfg.packages[i].dir
+        if !blood.pkg_root_holds(dir, path) { continue }
+        if best is .Some(b) && cfg.packages[b].dir.len() >= dir.len() { continue }
+        best = .Some(i)
+    }
+    if best is .Some(b) { cfg.packages[b].rules } else { cfg }
+}
+
 @inline
 pub fn LintConfig.is_allowed(cfg: LintConfig, rule: RuleId) -> bool { cfg.allowed.len() != 0 && cfg.allowed.contains(rule) }
 /// Directory-prefix skip policy for `wiring_index` derived from `cfg.blood_repo`.
